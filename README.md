@@ -126,11 +126,11 @@ This app logs the user in on **every request**, so a hook runs on every request 
 
 On sites with ERPNext / HRMS, this app can set an SSO user as the **User ID** of their Employee, so HR does not have to link it by hand. It runs through the hook above and is off unless enabled:
 
-| Option                            | Default                                   | Description                                                                                                                   |
-| --------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `vouch_link_employee`             | `0`                                       | `1`: link each SSO user who is not yet linked to their Employee when they log in                                                |
+| Option                            | Default                                       | Description                                                                                                                      |
+| --------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `vouch_link_employee`             | `0`                                           | `1`: link each SSO user who is not yet linked to their Employee when they log in                                                 |
 | `vouch_employee_id_fields`        | `["SAPuserID", "idNumber", "employeeNumber"]` | Fields of the SSO login that can hold the employee ID, in priority order. Matched without case, also inside Vouch `CustomClaims` |
-| `vouch_employee_id_header_prefix` | `"X-Vouch-IdP-"`                          | For header logins (no token), each field is read from the `<prefix><field>` header instead, e.g. `X-Vouch-IdP-employeeNumber` |
+| `vouch_employee_id_header_prefix` | `"X-Vouch-IdP-"`                              | For header logins (no token), each field is read from the `<prefix><field>` header instead, e.g. `X-Vouch-IdP-employeeNumber`    |
 
 **Which ID is used:** the first field in the list that the login actually contains. With the default order that is `SAPuserID`; if the login has no `SAPuserID`, then `idNumber`; if it has no `idNumber` either, then `employeeNumber`. A later field is used only when the earlier ones are missing, not when an earlier one is present but matches no Employee.
 

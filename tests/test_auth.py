@@ -294,7 +294,9 @@ def test_failing_login_hook_does_not_block_login():
 
     frappe_mock.db.rollback.assert_called_once()
     frappe_mock.log_error.assert_called_once()
-    after.assert_called_once_with(user="new@example.com", user_info={}, is_new_user=True)
+    after.assert_called_once_with(
+        user="new@example.com", user_info={}, is_new_user=True
+    )
     frappe_mock.set_user.assert_called_once_with("new@example.com")
 
 
@@ -610,7 +612,9 @@ def test_link_employee_off_by_default():
     set_frappe_config({})
     doc = _employees({"I0004": None})
 
-    employee_link.link_employee(user="new@example.com", user_info={"SAPuserID": "I0004"})
+    employee_link.link_employee(
+        user="new@example.com", user_info={"SAPuserID": "I0004"}
+    )
 
     doc.save.assert_not_called()
 
@@ -693,7 +697,9 @@ def test_link_employee_returns_early_for_already_linked_user():
     doc = _employees({"I0004": None})
     frappe_mock.db.exists.side_effect = lambda dt, val=None: True  # user already linked
 
-    employee_link.link_employee(user="old@example.com", user_info={"SAPuserID": "I0004"})
+    employee_link.link_employee(
+        user="old@example.com", user_info={"SAPuserID": "I0004"}
+    )
 
     frappe_mock.db.get_value.assert_not_called()
     doc.save.assert_not_called()
@@ -723,7 +729,8 @@ def test_present_sapuserid_without_employee_does_not_fall_back():
     doc = _employees({"I0004": None})
 
     employee_link.link_employee(
-        user="new@example.com", user_info={"SAPuserID": "S-UNKNOWN", "idNumber": "I0004"}
+        user="new@example.com",
+        user_info={"SAPuserID": "S-UNKNOWN", "idNumber": "I0004"},
     )
 
     doc.save.assert_not_called()
