@@ -7,5 +7,5 @@ app_license = "apache-2.0"
 
 auth_hooks = ["vouch_frappe_auth.auth.validate_vouch_jwt"]
 
-# Opt-in (vouch_link_employee): links a new SSO user to their Employee
-after_sso_user_create = ["vouch_frappe_auth.employee.link_employee"]
+# Opt-in (vouch_link_employee): links an SSO user to their Employee
+vouch_on_login = ["vouch_frappe_auth.employee.link_employee"]

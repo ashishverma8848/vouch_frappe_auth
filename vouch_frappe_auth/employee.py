@@ -80,16 +80,19 @@ def find_employee(user_info: dict, config: dict) -> str | None:
     )
 
 
-def link_employee(user: str, user_info: dict, **kwargs):
-    """`after_sso_user_create` hook: sets the new user as their Employee's User ID.
+def link_employee(user: str, user_info: dict, is_new_user: bool = False, **kwargs):
+    """`vouch_on_login` hook: sets the user as their Employee's User ID.
 
-    Does nothing unless `vouch_link_employee` is on and the site has an Employee
-    DocType (ERPNext / HRMS). Leaves the Employee alone when the login's employee
-    ID matches none, or when it is already linked to another user (that is logged,
-    so HR can fix it).
+    Runs on every login (every request), so it returns at once for a user who is
+    already linked to an Employee. Does nothing unless `vouch_link_employee` is on
+    and the site has an Employee DocType (ERPNext / HRMS). Leaves the Employee
+    alone when the login's employee ID matches none, or when it is already linked
+    to another user (logged on the user's first login only, so HR can fix it).
     """
     config = get_employee_link_config()
     if not config["enabled"] or not frappe.db.exists("DocType", "Employee"):
+        return
+    if frappe.db.exists("Employee", {"user_id": user}):
         return
 
     employee = find_employee(user_info, config)
@@ -97,9 +100,9 @@ def link_employee(user: str, user_info: dict, **kwargs):
         return
 
     current_user = frappe.db.get_value("Employee", employee, "user_id")
-    if current_user == user:
-        return
     if current_user:
+        if not is_new_user:
+            return
         frappe.log_error(
             title="Vouch Employee Link Skipped",
             message=f"Employee {employee} is already linked to {current_user}, not to new SSO user {user}.",
