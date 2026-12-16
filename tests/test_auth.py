@@ -18,6 +18,7 @@ sys.modules["frappe"] = frappe_mock
 from vouch_frappe_auth.auth import (  # noqa: E402
     extract_token,
     get_groups_from_payload,
+    login_user,
     parse_groups,
     sync_mapped_roles,
     validate_vouch_jwt,
@@ -47,6 +48,8 @@ def reset_frappe_state():
     frappe_mock.db.exists.return_value = False
     frappe_mock.set_user.side_effect = None
     frappe_mock.new_doc.side_effect = None
+    frappe_mock.get_hooks.side_effect = lambda name: []
+    frappe_mock.get_attr.side_effect = None
     frappe_mock.request = None
 
     config_store = {}
@@ -240,6 +243,54 @@ def test_validate_vouch_jwt_auto_creates_user():
 
     fake_user_doc.insert.assert_called_once()
     frappe_mock.set_user.assert_called_once_with(user_email)
+
+
+def _user_create_hooks(hooks: dict, user_exists: bool = False):
+    """Registers `after_sso_user_create` hooks (method path -> function)."""
+    frappe_mock.get_hooks.side_effect = lambda name: (
+        list(hooks) if name == "after_sso_user_create" else []
+    )
+    frappe_mock.get_attr.side_effect = lambda path: hooks[path]
+    frappe_mock.db.exists.side_effect = lambda dt, val=None: (
+        user_exists if dt == "User" else True
+    )
+    frappe_mock.new_doc.return_value = MagicMock()
+
+
+HOOK_CONFIG = {"create_user": True, "enable_logging": True, "default_roles": []}
+
+
+def test_user_create_hooks_get_user_and_payload():
+    hook = MagicMock()
+    _user_create_hooks({"my_app.link_employee": hook})
+    payload = {"email": "new@example.com", "CustomClaims": {"SAPuserID": "30004320"}}
+
+    login_user("new@example.com", HOOK_CONFIG, payload)
+
+    hook.assert_called_once_with(user="new@example.com", user_info=payload)
+    frappe_mock.set_user.assert_called_once_with("new@example.com")
+
+
+def test_failing_user_create_hook_does_not_block_login():
+    failing, after = MagicMock(side_effect=Exception("no employee")), MagicMock()
+    _user_create_hooks({"app.failing": failing, "app.after": after})
+
+    login_user("new@example.com", HOOK_CONFIG, {})
+
+    frappe_mock.db.rollback.assert_called_once()
+    frappe_mock.log_error.assert_called_once()
+    after.assert_called_once_with(user="new@example.com", user_info={})
+    frappe_mock.set_user.assert_called_once_with("new@example.com")
+
+
+def test_user_create_hooks_skip_existing_user():
+    hook = MagicMock()
+    _user_create_hooks({"my_app.link_employee": hook}, user_exists=True)
+
+    login_user("old@example.com", HOOK_CONFIG, {"SAPuserID": "30004320"})
+
+    hook.assert_not_called()
+    frappe_mock.set_user.assert_called_once_with("old@example.com")
 
 
 def test_validate_vouch_jwt_expired_token():
@@ -502,3 +553,112 @@ def test_login_syncs_roles_only_when_flag_on():
     user, rows = _header_login(sync_roles=1)
     validate_vouch_jwt()
     assert {r.role for r in rows} == {"Student"}
+
+
+# --- Employee linking (vouch_frappe_auth.employee) ---
+from vouch_frappe_auth import employee as employee_link  # noqa: E402
+
+LINK_CONFIG = {"vouch_link_employee": 1}  # default claim order
+
+
+def _employees(records: dict):
+    """Fakes Employee lookups: records maps Employee name -> current user_id."""
+    frappe_mock.db.exists.side_effect = lambda dt, val=None: dt == "DocType"
+
+    def get_value(doctype, filters=None, fieldname=None):
+        if fieldname == "user_id":
+            return records.get(filters)
+        if isinstance(filters, dict):
+            return None
+        return filters if filters in records else None
+
+    frappe_mock.db.get_value.side_effect = get_value
+    doc = MagicMock()
+    frappe_mock.get_doc.return_value = doc
+    return doc
+
+
+def test_link_employee_off_by_default():
+    set_frappe_config({})
+    doc = _employees({"I0004": None})
+
+    employee_link.link_employee(user="new@example.com", user_info={"SAPuserID": "I0004"})
+
+    doc.save.assert_not_called()
+
+
+def test_link_employee_from_token_custom_claims():
+    set_frappe_config(LINK_CONFIG)
+    doc = _employees({"I0004": None})
+
+    employee_link.link_employee(
+        user="new@example.com", user_info={"CustomClaims": {"sapuserid": "I0004"}}
+    )
+
+    frappe_mock.get_doc.assert_called_once_with("Employee", "I0004")
+    assert doc.user_id == "new@example.com"
+    doc.save.assert_called_once_with(ignore_permissions=True)
+
+
+def test_link_employee_from_proxy_headers_on_header_login():
+    set_frappe_config(LINK_CONFIG)
+    doc = _employees({"I0002": None})
+    frappe_mock.request = MagicMock()
+    headers = {"X-Vouch-IdP-employeeNumber": "I0002"}
+    frappe_mock.get_request_header.side_effect = lambda name: headers.get(name)
+
+    employee_link.link_employee(user="new@example.com", user_info={})
+
+    assert doc.user_id == "new@example.com"
+    doc.save.assert_called_once()
+
+
+def test_link_employee_ignores_headers_on_token_login():
+    set_frappe_config(LINK_CONFIG)
+    doc = _employees({"I0002": None})
+    frappe_mock.request = MagicMock()
+    frappe_mock.get_request_header.side_effect = lambda name: "I0002"
+
+    employee_link.link_employee(user="new@example.com", user_info={"email": "x"})
+
+    doc.save.assert_not_called()
+
+
+def test_link_employee_skips_employee_linked_to_someone_else():
+    set_frappe_config(LINK_CONFIG)
+    doc = _employees({"I0004": "other@example.com"})
+
+    employee_link.link_employee(user="new@example.com", user_info={"idNumber": "I0004"})
+
+    doc.save.assert_not_called()
+    frappe_mock.log_error.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "user_info, expected_id",
+    [
+        ({"SAPuserID": "S1", "idNumber": "I1", "employeeNumber": "E1"}, "S1"),
+        ({"idNumber": "I1", "employeeNumber": "E1"}, "I1"),
+        ({"employeeNumber": "E1"}, "E1"),
+        ({"SAPuserID": "", "idNumber": "I1"}, "I1"),
+        ({"email": "x"}, None),
+    ],
+)
+def test_employee_id_priority_sapuserid_then_idnumber_then_employeenumber(
+    user_info, expected_id
+):
+    set_frappe_config(LINK_CONFIG)
+    config = employee_link.get_employee_link_config()
+
+    assert employee_link.get_employee_id(user_info, config) == expected_id
+
+
+def test_present_sapuserid_without_employee_does_not_fall_back():
+    set_frappe_config(LINK_CONFIG)
+    doc = _employees({"I0004": None})
+
+    employee_link.link_employee(
+        user="new@example.com", user_info={"SAPuserID": "S-UNKNOWN", "idNumber": "I0004"}
+    )
+
+    doc.save.assert_not_called()

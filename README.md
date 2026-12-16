@@ -106,6 +106,30 @@ If validating OIDC Bearer tokens via JWKS:
 | `vouch_role_claim`             | `"groups"`             | Token claim whose values key `vouch_role_map`, e.g. `"employeeType"`. Matched without case, also inside Vouch `CustomClaims`                                   |
 | `vouch_role_header`            | `"X-Forwarded-Groups"` | Header read for those values when the token has no such claim, or in header mode, e.g. `"X-Vouch-IdP-empType"`                                                 |
 
+#### Hook: `after_sso_user_create`
+
+Other apps can run code right after this app auto-creates a User on first SSO login, for example to link it to an Employee. Register the function in your app's `hooks.py`:
+
+```python
+after_sso_user_create = ["my_app.auth.link_employee"]
+```
+
+It is called as `link_employee(user=..., user_info=...)`, where `user` is the new User's name (email) and `user_info` holds the details the SSO login sent about the user, such as their email, name and employee ID, taken from the verified login token (`{}` for header-based logins). Each hook is committed on its own; one that raises is rolled back and logged as "SSO User Create Hook Failed" without blocking the login.
+
+#### Linking new users to their Employee (opt-in)
+
+On sites with ERPNext / HRMS, this app can set a newly created SSO user as the **User ID** of their Employee, so HR does not have to link it by hand. It runs through the hook above and is off unless enabled:
+
+| Option                            | Default                                   | Description                                                                                                                   |
+| --------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `vouch_link_employee`             | `0`                                       | `1`: link each new SSO user to their Employee on first login                                                                  |
+| `vouch_employee_id_fields`        | `["SAPuserID", "idNumber", "employeeNumber"]` | Fields of the SSO login that can hold the employee ID, in priority order. Matched without case, also inside Vouch `CustomClaims` |
+| `vouch_employee_id_header_prefix` | `"X-Vouch-IdP-"`                          | For header logins (no token), each field is read from the `<prefix><field>` header instead, e.g. `X-Vouch-IdP-employeeNumber` |
+
+**Which ID is used:** the first field in the list that the login actually contains. With the default order that is `SAPuserID`; if the login has no `SAPuserID`, then `idNumber`; if it has no `idNumber` either, then `employeeNumber`. A later field is used only when the earlier ones are missing, not when an earlier one is present but matches no Employee.
+
+The Employee is found by name, else by `employee_number`. If it has no User ID it is saved with the new user, and ERPNext/HRMS then add the Employee role as usual. Nothing changes when the ID matches no Employee, or when the Employee is already linked to another user (logged as "Vouch Employee Link Skipped"). Only new users are linked; existing users are left as they are.
+
 ---
 
 ### Contributing

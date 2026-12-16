@@ -468,6 +468,7 @@ def login_user(
     if not user_exists and config["create_user"]:
         create_vouch_user(email, payload or {}, config)
         user_exists = True
+        run_user_create_hooks(email, payload or {}, config)
 
     if (
         user_exists
@@ -638,3 +639,24 @@ def create_vouch_user(email: str, payload: dict, config: dict):
 
     user.insert(ignore_permissions=True)
     frappe.db.commit()
+
+
+def run_user_create_hooks(email: str, payload: dict, config: dict):
+    """Calls each app's `after_sso_user_create` hook for a newly created user.
+
+    Hooks get `user` (the email) and `user_info` (the details the verified login
+    token carries about the user, empty for header logins). A failing hook is
+    rolled back and logged so it never blocks the login; the user itself is
+    already committed.
+    """
+    for method in frappe.get_hooks("after_sso_user_create"):
+        try:
+            frappe.get_attr(method)(user=email, user_info=payload)
+            frappe.db.commit()
+        except Exception:
+            frappe.db.rollback()
+            if config["enable_logging"]:
+                frappe.log_error(
+                    title=f"SSO User Create Hook Failed: {method}",
+                    message=traceback.format_exc(),
+                )
